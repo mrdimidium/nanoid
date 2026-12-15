@@ -174,9 +174,10 @@ pub mod alphabet;
 pub mod rngs;
 
 pub fn format<F: FnMut(usize) -> Vec<u8>>(random: F, alphabet: &[char], size: usize) -> String {
+    assert!(!alphabet.is_empty(), "The alphabet cannot be empty");
     assert!(
-        alphabet.len() <= u8::MAX as usize,
-        "The alphabet cannot be longer than a `u8` (to comply with the `random` function)"
+        alphabet.len() <= 256,
+        "The alphabet cannot be longer than 256 symbols (to comply with the `random` function)"
     );
 
     #[cfg(feature = "smartstring")]
@@ -184,6 +185,13 @@ pub fn format<F: FnMut(usize) -> Vec<u8>>(random: F, alphabet: &[char], size: us
 
     #[cfg(not(feature = "smartstring"))]
     let mut id = String::with_capacity(size);
+
+    if size == 0 {
+        // The generic implementation would loop forever here: it only
+        // checks the length after pushing a symbol, and requests
+        // `8 * 0 / 5 == 0` random bytes per iteration.
+        return id;
+    }
 
     if alphabet.len().is_power_of_two() {
         fast_impl(&mut id, random, alphabet, size);
@@ -373,6 +381,35 @@ mod test_macros {
 
         assert_eq!(id.len(), 10);
         assert!(counter > 0); // Verify the closure actually mutated the counter
+    }
+
+    #[test]
+    #[should_panic(expected = "The alphabet cannot be empty")]
+    fn empty_alphabet_panics_instead_of_hanging() {
+        fn random(size: usize) -> Vec<u8> {
+            vec![0; size]
+        }
+        let _ = format(random, &[], 10);
+    }
+
+    #[test]
+    fn zero_size_returns_empty_string() {
+        fn random(size: usize) -> Vec<u8> {
+            vec![0; size]
+        }
+        // Non-power-of-two alphabet takes the generic path.
+        assert_eq!(format(random, &['a', 'b', 'c'], 0), "");
+        assert_eq!(format(random, &['a', 'b'], 0), "");
+    }
+
+    #[test]
+    fn alphabet_of_256_symbols_is_allowed() {
+        fn random(size: usize) -> Vec<u8> {
+            (0..size).map(|i| i as u8).collect()
+        }
+        let alphabet: Vec<char> = (0..256u32).filter_map(char::from_u32).collect();
+        assert_eq!(alphabet.len(), 256);
+        assert_eq!(format(random, &alphabet, 4).chars().count(), 4);
     }
 }
 
